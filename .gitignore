@@ -1,0 +1,62 @@
+# R specific files
+.Rhistory
+.RData
+.Ruserdata
+.Rapp.history
+
+# R Markdown files
+*.Rmd~
+*.Rmd.bak
+
+# R package files
+*.Rproj
+*.Rproj.user/
+
+# RStudio files
+.Rprofile
+.Renviron
+
+# Temporary files
+*.tmp
+*.temp
+*.swp
+*.swo
+*~
+
+# OS generated files
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+
+# IDE files
+.vscode/
+.idea/
+*.sublime-project
+*.sublime-workspace
+
+# Output files
+*.html
+*.pdf
+*.docx
+*.pptx
+*.rtf
+
+# Data files (uncomment if you want to exclude data)
+# *.csv
+# *.rds
+# *.RData
+
+# Cache directories
+.cache/
+cache/
+
+# Log files
+*.log
+
+# Backup files
+*.bak
+*.backup

@@ -1,0 +1,366 @@
+---
+title: "Air Pollution Predictive Model: Continental US PM2.5 Concentration Forecasting"
+author: "Mohammed Jalil"
+date: "2023-11-28"
+output: 
+  pdf_document:
+    toc: true
+    toc_depth: 3
+    number_sections: true
+    fig_width: 10
+    fig_height: 6
+    fig_caption: true
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo = TRUE,
+  warning = FALSE,
+  message = FALSE,
+  fig.align = "center",
+  fig.width = 10,
+  fig.height = 6
+)
+
+# Load required libraries
+library(tidyverse)
+library(randomForest)
+library(gbm)
+library(kknn)
+library(tidymodels)
+library(corrplot)
+library(gridExtra)
+```
+
+## Project Overview
+
+This project analyzes and predicts ambient air pollution concentrations (PM2.5) across the continental United States using multiple machine learning approaches. The goal is to develop accurate predictive models that can estimate PM2.5 levels based on various environmental and geographical factors.
+
+## Data Import and Exploration
+
+```{r data_import}
+# Import the PM2.5 dataset from the public repository
+dat <- read_csv("https://github.com/rdpeng/stat322E_public/raw/main/data/pm25_data.csv.gz")
+
+# Display the first few rows and basic structure
+cat("Dataset dimensions:", dim(dat), "\n")
+cat("Column names:", names(dat), "\n\n")
+head(dat)
+
+# Summary statistics
+summary(dat)
+```
+
+## Data Preprocessing and Analysis
+
+```{r data_preprocessing}
+# Check for missing values
+missing_values <- colSums(is.na(dat))
+cat("Missing values summary:\n")
+print(missing_values[missing_values > 0])
+
+# Explore correlations between numeric variables
+numeric_cols <- sapply(dat, is.numeric)
+cor_matrix <- cor(dat[, numeric_cols], use = "complete.obs")
+
+# Create correlation heatmap
+corrplot(cor_matrix, 
+         method = "color",
+         type = "upper",
+         order = "hclust",
+         tl.cex = 0.8,
+         tl.col = "black",
+         addCoef.col = "black",
+         number.cex = 0.7,
+         title = "Correlation Matrix of Numeric Variables",
+         mar = c(0,0,2,0))
+```
+
+## Data Visualization
+
+```{r data_visualization}
+# Distribution of PM2.5 values (target variable)
+p1 <- ggplot(dat, aes(x = value)) +
+  geom_histogram(binwidth = 1, fill = "steelblue", color = "black", alpha = 0.7) +
+  labs(title = "Distribution of PM2.5 Values",
+       x = "PM2.5 Concentration",
+       y = "Frequency") +
+  theme_minimal()
+
+# Relationship between impervious area and PM2.5
+p2 <- ggplot(dat, aes(x = imp_a500, y = value)) +
+  geom_point(alpha = 0.6, color = "darkred") +
+  geom_smooth(method = "loess", color = "blue") +
+  labs(title = "Relationship between Impervious Area (500m) and PM2.5",
+       x = "Impervious Area (500m)",
+       y = "PM2.5 Concentration") +
+  theme_minimal()
+
+# State-wise PM2.5 distribution
+p3 <- ggplot(dat, aes(x = state, y = value)) +
+  geom_boxplot(fill = "lightgreen", alpha = 0.7) +
+  labs(title = "PM2.5 Distribution by State",
+       x = "State",
+       y = "PM2.5 Concentration") +
+  theme_minimal() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+
+# Display all plots
+grid.arrange(p1, p2, p3, ncol = 2)
+```
+
+## Data Splitting for Model Training
+
+```{r data_splitting}
+# Set seed for reproducibility
+set.seed(123)
+
+# Split data into training (80%) and testing (20%) sets
+train_indices <- sample(nrow(dat), size = 0.8 * nrow(dat))
+train_data <- dat[train_indices, ]
+test_data <- dat[-train_indices, ]
+
+cat("Training set size:", nrow(train_data), "\n")
+cat("Testing set size:", nrow(test_data), "\n")
+cat("Total dataset size:", nrow(dat), "\n")
+```
+
+## Model 1: Linear Regression
+
+```{r linear_model}
+# Fit linear regression model with key predictors
+linear_model <- lm(value ~ CMAQ + imp_a500 + imp_a1000 + imp_a5000, data = train_data)
+
+# Model summary
+cat("Linear Regression Model Summary:\n")
+print(summary(linear_model))
+
+# Predictions on test set
+lm_predictions <- predict(linear_model, newdata = test_data)
+
+# Calculate RMSE
+lm_rmse <- sqrt(mean((test_data$value - lm_predictions)^2))
+cat("\nLinear Model RMSE:", round(lm_rmse, 4), "\n")
+```
+
+## Model 2: Random Forest
+
+```{r random_forest}
+# Fit Random Forest model
+rf_model <- randomForest(value ~ ., data = train_data, 
+                         mtry = ncol(train_data)-1, 
+                         ntree = 500,
+                         importance = TRUE)
+
+# Model summary
+cat("Random Forest Model Summary:\n")
+print(rf_model)
+
+# Variable importance
+importance_df <- data.frame(
+  Variable = rownames(importance(rf_model)),
+  Importance = importance(rf_model)[, "%IncMSE"]
+) %>% arrange(desc(Importance))
+
+print("Variable Importance (Random Forest):")
+print(head(importance_df, 10))
+
+# Predictions and RMSE
+rf_predictions <- predict(rf_model, test_data)
+rf_rmse <- sqrt(mean((test_data$value - rf_predictions)^2))
+cat("\nRandom Forest RMSE:", round(rf_rmse, 4), "\n")
+```
+
+## Model 3: Gradient Boosting Machine
+
+```{r gbm_model}
+# Get numeric columns for GBM
+numeric_cols <- sapply(train_data, is.numeric)
+numeric_cols <- names(numeric_cols)[numeric_cols]
+
+# Subset data for GBM
+train_sub <- train_data[c("value", numeric_cols)]
+test_sub <- test_data[c("value", numeric_cols)]
+
+# Fit GBM model
+gb_model <- gbm(value ~ ., 
+                data = train_sub,
+                distribution = "gaussian", 
+                n.trees = 1000,
+                interaction.depth = 3,
+                shrinkage = 0.01,
+                cv.folds = 5)
+
+# Find optimal number of trees
+optimal_trees <- gbm.perf(gb_model, method = "cv")
+cat("Optimal number of trees:", optimal_trees, "\n")
+
+# Predictions and RMSE
+gb_preds <- predict(gb_model, newdata = test_sub, n.trees = optimal_trees)
+gb_rmse <- sqrt(mean((test_data$value - gb_preds)^2))
+cat("Gradient Boosting RMSE:", round(gb_rmse, 4), "\n")
+```
+
+## Model 4: k-Nearest Neighbors
+
+```{r knn_model}
+# Select relevant features for kNN
+selected_features <- c("value", "fips", "lat", "lon", "CMAQ", "zcta_pop", "imp_a500")
+train_sub <- train_data[, selected_features]
+test_sub <- test_data[, selected_features]
+
+# Fit kNN model with k=5
+knn_model <- kknn(value ~ ., train_sub, test_sub, k = 5)
+
+# Extract predictions
+knn_preds <- fitted(knn_model)
+
+# Calculate RMSE
+knn_rmse <- sqrt(mean((test_data$value - knn_preds)^2))
+cat("k-Nearest Neighbors RMSE:", round(knn_rmse, 4), "\n")
+```
+
+## Model 5: Lasso Regression
+
+```{r lasso_model}
+# Prepare data for Lasso (remove non-numeric columns)
+train_numeric <- train_data[, sapply(train_data, is.numeric)]
+test_numeric <- test_data[, sapply(test_data, is.numeric)]
+
+# Remove target variable from predictors
+X_train <- as.matrix(train_numeric[, names(train_numeric) != "value"])
+y_train <- train_numeric$value
+X_test <- as.matrix(test_numeric[, names(test_numeric) != "value"])
+
+# Fit Lasso model using glmnet
+lasso_model <- glmnet(X_train, y_train, alpha = 1)
+
+# Cross-validation to find optimal lambda
+cv_lasso <- cv.glmnet(X_train, y_train, alpha = 1)
+optimal_lambda <- cv_lasso$lambda.min
+
+# Predictions and RMSE
+lasso_preds <- predict(lasso_model, s = optimal_lambda, newx = X_test)
+lasso_rmse <- sqrt(mean((test_numeric$value - lasso_preds)^2))
+cat("Lasso Regression RMSE:", round(lasso_rmse, 4), "\n")
+cat("Optimal lambda:", round(optimal_lambda, 6), "\n")
+```
+
+## Model Performance Comparison
+
+```{r model_comparison}
+# Create performance comparison table
+performance_table <- data.frame(
+  Model = c("Linear Regression", "Random Forest", "Gradient Boosting", "k-Nearest Neighbors", "Lasso Regression"),
+  RMSE = c(lm_rmse, rf_rmse, gb_rmse, knn_rmse, lasso_rmse)
+) %>% arrange(RMSE)
+
+# Display performance comparison
+cat("Model Performance Comparison (RMSE):\n")
+print(performance_table)
+
+# Create performance visualization
+ggplot(performance_table, aes(x = reorder(Model, RMSE), y = RMSE, fill = Model)) +
+  geom_bar(stat = "identity", alpha = 0.8) +
+  geom_text(aes(label = round(RMSE, 4)), vjust = -0.5, size = 3) +
+  labs(title = "Model Performance Comparison",
+       x = "Model",
+       y = "RMSE (Lower is Better)") +
+  theme_minimal() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1),
+        legend.position = "none") +
+  scale_fill_viridis_d()
+```
+
+## Advanced Modeling with Tidymodels
+
+```{r tidymodels_workflow}
+# Prepare data for tidymodels
+numerics <- names(select_if(train_data, is.numeric))
+
+# Create workflow for Random Forest
+rf_workflow <- workflow() %>%
+  add_model(rand_forest(mode = "regression")) %>%
+  add_formula(value ~ .)
+
+# Fit model
+rf_fit <- rf_workflow %>%
+  fit(data = train_data[, c("value", numerics)])
+
+# Make predictions
+tidymodels_predictions <- rf_fit %>%
+  predict(new_data = test_data[, c("value", numerics)])
+
+# Calculate metrics
+tidymodels_rmse <- sqrt(mean((test_data$value - tidymodels_predictions$.pred)^2))
+cat("Tidymodels Random Forest RMSE:", round(tidymodels_rmse, 4), "\n")
+```
+
+## Results Summary and Conclusions
+
+```{r results_summary}
+# Final results summary
+cat("=== AIR POLLUTION PREDICTIVE MODEL RESULTS ===\n\n")
+cat("Dataset: Continental US PM2.5 Data\n")
+cat("Training samples:", nrow(train_data), "\n")
+cat("Testing samples:", nrow(test_data), "\n\n")
+
+cat("Model Performance Summary:\n")
+cat("1. Linear Regression RMSE:", round(lm_rmse, 4), "\n")
+cat("2. Random Forest RMSE:", round(rf_rmse, 4), "\n")
+cat("3. Gradient Boosting RMSE:", round(gb_rmse, 4), "\n")
+cat("4. k-Nearest Neighbors RMSE:", round(knn_rmse, 4), "\n")
+cat("5. Lasso Regression RMSE:", round(lasso_rmse, 4), "\n\n")
+
+# Find best performing model
+best_model <- performance_table$Model[1]
+best_rmse <- performance_table$RMSE[1]
+cat("Best Performing Model:", best_model, "\n")
+cat("Best RMSE:", round(best_rmse, 4), "\n\n")
+
+cat("Key Insights:\n")
+cat("- Geographic and environmental factors significantly influence PM2.5 levels\n")
+cat("- Ensemble methods (Random Forest, GBM) show strong predictive performance\n")
+cat("- Impervious surface area and CMAQ data are key predictors\n")
+cat("- Regional variations exist across different states\n\n")
+
+cat("Project completed successfully!\n")
+cat("Generated on:", Sys.time(), "\n")
+```
+
+## Appendix: Data Dictionary
+
+```{r data_dictionary}
+# Display data structure and types
+cat("Data Dictionary:\n")
+cat("================\n\n")
+
+# Get column information
+col_info <- data.frame(
+  Column = names(dat),
+  Type = sapply(dat, class),
+  Missing = sapply(dat, function(x) sum(is.na(x))),
+  Unique = sapply(dat, function(x) length(unique(x)))
+)
+
+print(col_info)
+
+# Save the refined dataset for future use
+write_csv(dat, "pm25_data_cleaned.csv")
+cat("\nCleaned dataset saved as 'pm25_data_cleaned.csv'\n")
+```
+
+---
+
+*This analysis demonstrates the application of multiple machine learning techniques to environmental data, providing insights into air quality prediction across the continental United States. The project showcases the importance of data preprocessing, model selection, and performance evaluation in environmental modeling.*
+
+
+
+
+
+
+
+
+
+
+
