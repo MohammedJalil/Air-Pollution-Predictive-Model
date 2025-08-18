@@ -60,3 +60,4 @@ cache/
 # Backup files
 *.bak
 *.backup
+.Rproj.user
